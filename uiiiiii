@@ -1,0 +1,174 @@
+-- FlexHub - Practical (Executor-Compatible)
+-- Relies on: gethui, cloneref, getgenv, writefile, readfile, isfile, makefolder, isfolder, setclipboard
+
+-- === Executor API Fallbacks ===
+local cloneref = cloneref or clonereference or function(inst) return inst end
+local getgenv = getgenv or function() return _G end
+local gethui = gethui or function() return cloneref(game:GetService("CoreGui")) end
+
+local function protect_gui(gui)
+    if protectgui then protectgui(gui)
+    elseif syn and syn.protect_gui then syn.protect_gui(gui)
+    end
+end
+
+local function safe_writefile(path, data)
+    if writefile then return pcall(writefile, path, data) end
+    return false
+end
+local function safe_readfile(path)
+    if readfile then return pcall(readfile, path) end
+    return false, nil
+end
+local function safe_isfile(path)
+    if isfile then return pcall(isfile, path) end
+    return false, false
+end
+local function safe_makefolder(path)
+    if makefolder then return pcall(makefolder, path) end
+    return false
+end
+local function safe_isfolder(path)
+    if isfolder then return pcall(isfolder, path) end
+    return false, false
+end
+local function safe_setclipboard(text)
+    if setclipboard then return pcall(setclipboard, text)
+    elseif toclipboard then return pcall(toclipboard, text)
+    end
+    return false
+end
+
+-- === Config System ===
+local CONFIG_DIR = "FlexHub"
+local CONFIG_FILE = "FlexHub/settings.json"
+
+local function loadConfig()
+    local ok, data = safe_readfile(CONFIG_FILE)
+    if ok and data then
+        local HttpService = game:GetService("HttpService")
+        local ok2, parsed = pcall(function() return HttpService:JSONDecode(data) end)
+        if ok2 then return parsed end
+    end
+    return {}
+end
+
+local function saveConfig(flags)
+    local HttpService = game:GetService("HttpService")
+    local ok, json = pcall(function() return HttpService:JSONEncode(flags) end)
+    if ok then safe_writefile(CONFIG_FILE, json) end
+end
+
+local function initConfig()
+    safe_makefolder(CONFIG_DIR)
+    local ok, exists = safe_isfile(CONFIG_FILE)
+    if not (ok and exists) then
+        safe_writefile(CONFIG_FILE, "{}")
+    end
+end
+
+-- === UI Parenting ===
+local uiParent
+if gethui then
+    uiParent = gethui()
+else
+    uiParent = cloneref(game:GetService("CoreGui"))
+end
+
+-- === Load WindowLib (assumed to be in ReplicatedStorage or loaded via cloneref) ===
+local Lib = require(cloneref(game.ReplicatedStorage:WaitForChild("WindowLib")))
+
+-- === Create Window ===
+local Window = Lib:CreateWindow({
+    Title = "FlexHub - Practical",
+    ToggleKey = Enum.KeyCode.RightShift,
+    Parent = uiParent,
+})
+protect_gui(Window)
+
+-- === Track running instance via getgenv (prevents double-inject) ===
+local env = getgenv()
+if env.FlexHubLoaded then
+    -- Clean up old instance
+    if env.FlexHubInstance and env.FlexHubInstance.Parent then
+        env.FlexHubInstance:Destroy()
+    end
+end
+env.FlexHubLoaded = true
+env.FlexHubInstance = Window
+
+-- === Build UI ===
+local Player = Window:AddSection("Player")
+local Main = Player:AddTab("Main", "target")
+
+local Local = Main:AddSubTab("Local Player Options")
+local G = Local:AddGroup("Local Player Options", "Left")
+
+-- === Flags (persisted via writefile) ===
+local flags = loadConfig()
+initConfig()
+
+local function persist()
+    saveConfig(flags)
+end
+
+-- === Elements ===
+G:AddToggle({
+    Name = "Noclip",
+    Keybind = Enum.KeyCode.X,
+    Default = flags.Noclip or false,
+    Flag = "Noclip",
+    Callback = function(on)
+        flags.Noclip = on
+        persist()
+        -- Implement noclip logic here
+    end
+})
+
+G:AddSlider({
+    Name = "Walkspeed",
+    Min = 0, Max = 100,
+    Default = flags.Walkspeed or 40,
+    Suffix = "%",
+    Flag = "Walkspeed",
+    Callback = function(v)
+        flags.Walkspeed = v
+        persist()
+        -- game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = v
+    end
+})
+
+G:AddButton({
+    Name = "Respawn",
+    Callback = function()
+        -- game.Players.LocalPlayer:LoadCharacter()
+    end
+})
+
+G:AddInput({
+    Name = "Target Name",
+    Placeholder = "Atleast 3 Characters",
+    Flag = "TargetName",
+    Callback = function(text)
+        flags.TargetName = text
+        persist()
+    end
+})
+
+G:AddDropdown({
+    Name = "Animations",
+    Options = { "Dance", "Wave" },
+    Flag = "Animation",
+    Callback = function(choice)
+        flags.Animation = choice
+        persist()
+    end
+})
+
+G:AddLabel("Some text")
+
+-- === Cleanup on unload ===
+task.delay(0, function()
+    -- Optional: auto-save on exit
+    saveConfig(flags)
+end)   
